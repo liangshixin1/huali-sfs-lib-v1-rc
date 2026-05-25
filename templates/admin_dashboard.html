@@ -128,6 +128,19 @@
                                </button>
                            </form>
 
+
+                           <form action="{{ url_for('admin_import_borrow_records') }}" method="post" enctype="multipart/form-data" class="space-y-2 p-3 sm:p-4 border rounded-lg bg-gray-50/50">
+                               <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                               <label class="text-sm font-medium text-gray-700 flex items-center">
+                                   <i class="fas fa-book-reader text-indigo-600 mr-2"></i>导入借阅记录 (.xlsx)
+                               </label>
+                               <input type="file" name="borrow_record_file" accept=".xlsx" required class="block w-full text-xs sm:text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700 cursor-pointer">
+                               <p class="text-xs sm:text-sm text-gray-500 leading-relaxed">文件字段支持：借阅人、工号（账号）、借阅图书、图书编码、ISBN、书柜号、借阅时间、归还时间、归还状态。系统将自动跳过缺失账号/图书或重复记录。</p>
+                               <button type="submit" class="w-full bg-indigo-600 text-white px-3 sm:px-4 py-2 hover:bg-indigo-700 fluent-btn text-sm sm:text-base">
+                                   <i class="fas fa-file-import mr-2"></i>导入借阅记录
+                               </button>
+                           </form>
+
                            <form action="{{ url_for('admin_import_users') }}" method="post" enctype="multipart/form-data" class="space-y-2 p-3 sm:p-4 border rounded-lg bg-gray-50/50">
                                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                                <label class="text-sm font-medium text-gray-700 flex items-center">
