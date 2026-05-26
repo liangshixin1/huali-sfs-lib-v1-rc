@@ -130,6 +130,39 @@ def sanitize_excel_cell(value):
     return value
 
 
+
+
+def parse_excel_datetime(value):
+    """Parse Excel cell value into datetime or None."""
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime.combine(value, datetime.min.time())
+
+    text_value = str(value).strip()
+    if not text_value or text_value.lower() == 'nan':
+        return None
+
+    parsed = pd.to_datetime(text_value, errors='coerce')
+    if pd.isna(parsed):
+        return None
+    return parsed.to_pydatetime()
+
+
+def normalize_return_status(value):
+    if value is None or pd.isna(value):
+        return 'borrowed'
+
+    status_text = str(value).strip().lower()
+    if not status_text or status_text == 'nan':
+        return 'borrowed'
+
+    returned_keywords = {'已归还', '归还', '已还', 'returned', 'yes', 'y', 'true', '1'}
+    if status_text in returned_keywords:
+        return 'returned'
+    return 'borrowed'
 def sanitize_book_payload(data):
     allowed_fields = {'title', 'publisher', 'isbn', 'book_code', 'stock', 'bookshelf_number'}
     sanitized = {}
@@ -1603,6 +1636,115 @@ def admin_import_users():
     else:
         db.session.rollback()
         flash(f'没有导入新的用户，跳过 {skipped} 条记录。', 'warning')
+
+    return redirect(url_for('admin_dashboard'))
+
+
+
+@app.route('/admin/import-borrow-records', methods=['POST'])
+@login_required
+def admin_import_borrow_records():
+    if current_user.role != 'admin':
+        abort(403)
+
+    file = request.files.get('borrow_record_file')
+    if not file or file.filename == '':
+        flash('未选择任何借阅记录文件。', 'danger')
+        return redirect(url_for('admin_dashboard'))
+
+    if not is_allowed_excel_file(file):
+        flash('请上传受支持的 .xlsx 格式借阅记录文件。', 'danger')
+        return redirect(url_for('admin_dashboard'))
+
+    try:
+        df = pd.read_excel(file, dtype={'工号（账号）': str, '图书编码': str, 'ISBN': str})
+    except Exception as exc:
+        flash(f'无法读取上传的借阅记录文件: {exc}', 'danger')
+        return redirect(url_for('admin_dashboard'))
+
+    required_columns = {'借阅人', '工号（账号）', '借阅图书', '图书编码', 'ISBN', '书柜号', '借阅时间', '归还时间', '归还状态'}
+    if not required_columns.issubset(df.columns):
+        flash(f'Excel文件必须包含以下列: {", ".join(required_columns)}', 'danger')
+        return redirect(url_for('admin_dashboard'))
+
+    imported = 0
+    skipped = 0
+
+    for _, row in df.iterrows():
+        username = str(row.get('工号（账号）', '')).strip()
+        if username.endswith('.0') and username[:-2].lstrip('-').isdigit():
+            username = username[:-2]
+
+        book_code = str(row.get('图书编码', '')).strip()
+        isbn = str(row.get('ISBN', '')).strip()
+        borrow_title = str(row.get('借阅图书', '')).strip()
+
+        if not username or username.lower() == 'nan' or not book_code or book_code.lower() == 'nan':
+            skipped += 1
+            continue
+
+        user = User.query.filter_by(username=username).first()
+        if not user:
+            skipped += 1
+            continue
+
+        book = Book.query.filter_by(book_code=book_code).first()
+        if not book and isbn and isbn.lower() != 'nan':
+            book = Book.query.filter_by(isbn=isbn).first()
+        if not book and borrow_title and borrow_title.lower() != 'nan':
+            book = Book.query.filter_by(title=borrow_title).first()
+        if not book:
+            skipped += 1
+            continue
+
+        borrow_date = parse_excel_datetime(row.get('借阅时间'))
+        if not borrow_date:
+            skipped += 1
+            continue
+
+        return_date = parse_excel_datetime(row.get('归还时间'))
+        status = normalize_return_status(row.get('归还状态'))
+
+        if status == 'returned' and not return_date:
+            return_date = borrow_date
+        if status == 'borrowed':
+            return_date = None
+
+        due_date = borrow_date + timedelta(days=30)
+        if return_date:
+            due_date = max(due_date, return_date)
+
+        duplicate = BorrowRecord.query.filter_by(
+            user_id=user.id,
+            book_id=book.id,
+            borrow_date=borrow_date,
+            status=status
+        ).first()
+        if duplicate:
+            skipped += 1
+            continue
+
+        record = BorrowRecord(
+            user_id=user.id,
+            book_id=book.id,
+            borrow_date=borrow_date,
+            due_date=due_date,
+            return_date=return_date,
+            status=status
+        )
+        db.session.add(record)
+
+        if status == 'borrowed' and book.quantity_available > 0:
+            book.quantity_available -= 1
+
+        imported += 1
+
+    if imported:
+        db.session.commit()
+        flash(f'成功导入 {imported} 条借阅记录，跳过 {skipped} 条记录。', 'success')
+    else:
+        db.session.rollback()
+        flash(f'没有导入新的借阅记录，跳过 {skipped} 条记录。', 'warning')
 
     return redirect(url_for('admin_dashboard'))
 
